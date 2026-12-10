@@ -6,8 +6,9 @@
 //   box    { x, y, w, h, cmode, custom, opacity }       solid cover box
 //   time   { x, y, size, cmode, custom, fmt, value, spacing, font }   date/time, ticks in videos
 //   text   { x, y, size, cmode, custom, text, spacing, font }
-//   arrow  { x, y, len, angle, style, cmode, custom }   x, y = centre; len × height
-//   mosaic { x, y, w, h, block, track }               track = followed centres per frame
+//   arrow  { x, y, len, angle, style, cmode, custom, track }   x, y = centre; len × height
+//   mosaic { x, y, w, h, block, track }
+// track = { t, cx, cy }: the followed centre at each frame of a video (mosaics and arrows).
 //   logo   { x, y, h, cmode, custom, opacity }           cmode may also be 'original'
 // `size` is the font size as a fraction of the frame height; `spacing` is extra room between
 // letters, as a fraction of the font size. In videos, every item shows only from `from`
@@ -106,12 +107,23 @@ export function frameAt(times, tSec) {
   return lo;
 }
 
+// The followed centre at time tSec, or null when the item isn't tracked.
+function trackedAt(item, tSec) {
+  const tr = item.track;
+  if (!tr) return null;
+  const i = frameAt(tr.t, tSec);
+  return { x: tr.cx[i], y: tr.cy[i] };
+}
+
 // Top-left of a mosaic at time tSec (follows its track when it has one).
 export function mosaicPos(item, tSec = 0) {
-  const tr = item.track;
-  if (!tr) return { x: item.x, y: item.y };
-  const i = frameAt(tr.t, tSec);
-  return { x: tr.cx[i] - item.w / 2, y: tr.cy[i] - item.h / 2 };
+  const c = trackedAt(item, tSec);
+  return c ? { x: c.x - item.w / 2, y: c.y - item.h / 2 } : { x: item.x, y: item.y };
+}
+
+// Centre of an arrow at time tSec.
+export function arrowPos(item, tSec = 0) {
+  return trackedAt(item, tSec) || { x: item.x, y: item.y };
 }
 
 function fontPx(item, H) { return Math.max(4, item.size * H); }
@@ -151,10 +163,11 @@ const ARROW = {
 };
 const EDGE = 0.025; // the contrasting edge, × length
 
-function arrowGeom(item, W, H) {
+function arrowGeom(item, W, H, tSec) {
   const L = Math.max(8, item.len * H);
   const g = ARROW[item.style] || ARROW.solid;
-  return { L, cx: item.x * W, cy: item.y * H, a: ((item.angle || 0) * Math.PI) / 180, s: g.s * L, hl: g.hl * L, hw: g.hw * L, o: EDGE * L };
+  const c = arrowPos(item, tSec);
+  return { L, cx: c.x * W, cy: c.y * H, a: ((item.angle || 0) * Math.PI) / 180, s: g.s * L, hl: g.hl * L, hw: g.hw * L, o: EDGE * L };
 }
 
 // Pixel rectangle of an item on a W×H frame, or null when it has nothing to show.
@@ -162,7 +175,7 @@ export function itemRect(ctx, item, W, H, env = {}) {
   if (item.type === 'box') return { x: item.x * W, y: item.y * H, w: item.w * W, h: item.h * H };
   if (item.type === 'arrow') {
     // the turned arrow's outer box
-    const g = arrowGeom(item, W, H);
+    const g = arrowGeom(item, W, H, env.tSec || 0);
     const ex = g.L / 2 + g.s + g.o;
     const ey = g.hw + g.s + g.o;
     const c = Math.abs(Math.cos(g.a));
@@ -231,8 +244,8 @@ function drawText(ctx, item, W, H, tSec) {
   eachLetter(ctx, s, x, y, sp, (ch, cx, cy) => ctx.fillText(ch, cx, cy));
 }
 
-function drawArrow(ctx, item, W, H) {
-  const g = arrowGeom(item, W, H);
+function drawArrow(ctx, item, W, H, tSec) {
+  const g = arrowGeom(item, W, H, tSec);
   const fill = colorOf(item);
   const edge = outlineOf(fill);
   const e = g.L / 2;
@@ -295,7 +308,7 @@ export function renderItems(ctx, W, H, items, env = {}) {
     } else if (it.type === 'time' || it.type === 'text') {
       drawText(ctx, it, W, H, env.tSec || 0);
     } else if (it.type === 'arrow') {
-      drawArrow(ctx, it, W, H);
+      drawArrow(ctx, it, W, H, env.tSec || 0);
     } else if (it.type === 'logo' && env.logo) {
       const r = itemRect(ctx, it, W, H, env);
       ctx.globalAlpha = it.opacity;

@@ -1,10 +1,18 @@
 <!doctype html>
 <html lang="zh-Hant">
 <head>
+<!-- Google tag (gtag.js) -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-47N93VC0CC"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+  gtag('config', 'G-47N93VC0CC');
+</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Marked-it!</title>
-<meta name="description" content="在瀏覽器裡幫自動相機照片、影片加上遮蓋框、時間、文字、馬賽克和自己的 Logo。">
+<meta name="description" content="在瀏覽器裡幫自動相機照片、影片加上方框、時間、文字、馬賽克和自己的 Logo。">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -25,7 +33,7 @@
       <span class="brand-name">Marked-it!</span>
     </div>
     <div class="top-right">
-      <a class="home-link" href="https://win-hs.github.io/portfolio/field-box/" data-i18n-label="home">Field-Box</a>
+      <a class="home-link" href="https://win-hs.github.io/portfolio/field-box/" data-i18n-label="home"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20v-2z"/></svg>Field-Box</a>
       <span class="visits"><span data-i18n="visits"></span> <span id="visits">—</span></span>
       <div class="seg lang" role="group" data-i18n-label="lang">
         <button type="button" data-lang="zh">中</button>
@@ -91,23 +99,24 @@
             <span data-i18n="empty.sub"></span>
           </div>
           <p class="notice" data-i18n="notice"></p>
+          <button type="button" class="btn sample-btn" id="sampleBtn" data-i18n="sample"></button>
         </div>
         <div class="frame" id="frame" hidden>
           <canvas id="cv"></canvas>
           <div class="overlay" id="ov"></div>
+          <div class="seg view" role="group" data-i18n-label="view" id="viewSeg">
+            <button type="button" data-view="orig" data-i18n="view.orig"></button>
+            <button type="button" data-view="result" data-i18n="view.result"></button>
+          </div>
         </div>
         <div class="toast" id="toast" role="status" hidden></div>
       </div>
       <div class="vbar" id="vbar">
-        <button type="button" class="btn icon vid" id="playBtn">
+        <button type="button" class="btn icon" id="playBtn">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" id="playIcon"><path d="M7 4l13 8-13 8z"/></svg>
         </button>
-        <input type="range" class="vid" id="seek" min="0" max="1" step="0.0005" value="0" data-i18n-label="timeline">
-        <span class="time vid" id="timeText">0:00 / 0:00</span>
-        <div class="seg view" role="group" data-i18n-label="view" id="viewSeg">
-          <button type="button" data-view="orig" data-i18n="view.orig"></button>
-          <button type="button" data-view="result" data-i18n="view.result"></button>
-        </div>
+        <input type="range" id="seek" min="0" max="1" step="0.0005" value="0" data-i18n-label="timeline">
+        <span class="time" id="timeText">0:00 / 0:00</span>
         <!-- the selected text / arrow / mosaic's show time, on a track lined up under the play bar -->
         <span class="rlabel rr" data-i18n="f.range"></span>
         <div class="rtrack rr" id="rtrack"><div class="band" id="band" hidden><i class="bh" data-end="from"></i><i class="bh" data-end="to"></i></div></div>
@@ -121,6 +130,7 @@
     </section>
     <aside class="side" id="side">
       <div class="side-body" id="sideBody" aria-live="polite"></div>
+      <div class="layer-grip" id="layerGrip" data-i18n-label="layers.resize" hidden></div>
       <div class="layers" id="layers"></div>
     </aside>
   </main>

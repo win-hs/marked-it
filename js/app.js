@@ -3,7 +3,7 @@
 import { t, setLang, getLang, detectLang } from './i18n.js';
 import { idb, local } from './store.js';
 import { kindOf, probeImage, probeVideo, once } from './media.js';
-import { renderItems, itemRect, drawOrder, mosaicPos, frameAt, isShown, parseDT, fmtDT, FORMATS, FONTS } from './render.js';
+import { renderItems, itemRect, drawOrder, mosaicPos, arrowPos, frameAt, isShown, parseDT, fmtDT, FORMATS, FONTS } from './render.js';
 import { processImage, processVideo, outName, download } from './export.js';
 import { readFrames, follow, smooth } from './track.js';
 
@@ -26,7 +26,7 @@ const S = {
   view: 'result',
   logo: null,      // { blob, type, name, base: canvas, tint: { key, canvas } }
   framesP: null,   // small grey frames of the open video (for tracking), once read
-  tracking: null,  // id of the mosaic being tracked
+  tracking: null,  // id of the mosaic or arrow being tracked
   busy: false,     // saving
   adjust: false,   // the small window for shifting the time is open
   shift: null,     // how far the time is shifted: { base (ms), day, hour, min, sec }
@@ -67,7 +67,7 @@ let saveTimer = 0;
 function saveTemplate() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    template = S.items.filter((it) => it.type !== 'mosaic').map(({ id, from, to, ...rest }) => (rest.type === 'time' ? { ...rest, value: '' } : rest));
+    template = S.items.filter((it) => it.type !== 'mosaic').map(({ id, from, to, track, ...rest }) => (rest.type === 'time' ? { ...rest, value: '' } : rest));
     idb.set('template', template);
   }, 300);
 }
@@ -238,12 +238,11 @@ function renderOverlay() {
     const list = drawOrder(S.items).sort((a, b) => (a.id === S.sel) - (b.id === S.sel));
     for (const it of list) {
       const sel = it.id === S.sel;
-      const shown = isShown(it, e.tSec);
-      if (!shown && !sel) continue;
+      if (!isShown(it, e.tSec)) continue; // outside its show time: nothing on the picture, selected or not
       const r = itemRect(cx, it, W, H, e);
       if (!r) continue;
       const ph = it.type === 'time' && !String(it.value).trim();
-      h += `<div class="ob t-${it.type}${sel ? ' sel' : ''}${ph ? ' ph' : ''}${shown ? '' : ' out'}" data-id="${it.id}" `
+      h += `<div class="ob t-${it.type}${sel ? ' sel' : ''}${ph ? ' ph' : ''}" data-id="${it.id}" `
         + `style="left:${p(r.x / W)};top:${p(r.y / H)};width:${p(r.w / W)};height:${p(r.h / H)}">${sel ? HANDLES : ''}</div>`;
     }
   }
@@ -278,9 +277,15 @@ ov.addEventListener('pointerdown', (e) => {
   const H = cv.height;
   const r = itemRect(cx, it, W, H, env(curT()));
   const r0 = { x: r.x / W, y: r.y / H, w: r.w / W, h: r.h / H };
-  // a tracked mosaic is dragged from where it is now; its track is set aside meanwhile
+  // a tracked mosaic or arrow is dragged from where it is now; its track is set aside meanwhile
   let stash = null;
-  if (it.type === 'mosaic' && it.track) { stash = it.track; it.track = null; it.x = r0.x; it.y = r0.y; }
+  if (it.track) {
+    const p = posNow(it);
+    stash = it.track;
+    it.track = null;
+    it.x = p.x;
+    it.y = p.y;
+  }
   const hEl = e.target.closest('.h');
   drag = { it, corner: hEl ? hEl.dataset.c : null, start: npos(e), r0, size0: it.size, h0: it.h, len0: it.len, c0: { x: it.x, y: it.y }, stash, moved: false };
   if (S.sel !== it.id) select(it.id);
@@ -339,9 +344,9 @@ function endDrag() {
   const { it, stash, moved } = drag;
   drag = null;
   if (stash) {
-    // moved a tracked mosaic: keep the path up to here and follow again from this frame;
-    // meanwhile the box stays where it was dropped
-    if (moved && !S.tracking) trackMosaic(it, { x: it.x, y: it.y, w: it.w, h: it.h }, stash);
+    // moved a tracked item: keep the path up to here and follow again from this frame;
+    // meanwhile it stays where it was dropped
+    if (moved && !S.tracking) trackItem(it, stash);
     else it.track = stash;
   }
   if (moved) { saveTemplate(); renderPanel(); }
@@ -363,7 +368,7 @@ function nudge(it, key, d) {
   const dy = key === 'ArrowUp' ? -d : key === 'ArrowDown' ? d : 0;
   it.x += dx;
   it.y += dy;
-  if (it.type === 'mosaic' && it.track) {
+  if (it.track) {
     for (let i = 0; i < it.track.cx.length; i++) { it.track.cx[i] += dx; it.track.cy[i] += dy; }
   }
   saveTemplate();
@@ -440,13 +445,32 @@ video.addEventListener('pause', () => { setPlayIcon(false); requestDraw(); });
 video.addEventListener('ended', () => setPlayIcon(false));
 video.addEventListener('seeked', requestDraw);
 
-// ---- mosaic tracking ----
+// ---- tracking (mosaics and arrows) ----
 
-// Follow the object under `rect` (fractions, as seen at the current frame). With `prev`
-// (an earlier path), the path before this frame stays and only the rest is followed again.
-async function trackMosaic(it, rect, prev) {
+// Where a tracked item is now: a mosaic's top-left, an arrow's centre.
+function posNow(it) { return it.type === 'arrow' ? arrowPos(it, curT()) : mosaicPos(it, curT()); }
+
+// What to follow, with the item at `at`: a mosaic follows what's under it. An arrow follows
+// what's just past its tip (a square as big as the arrow is long) and moves with it, keeping
+// its angle; dx, dy go from the arrow's centre to that square's centre.
+function trackTarget(it, at) {
+  if (it.type !== 'arrow') return { rect: { x: at.x, y: at.y, w: it.w, h: it.h }, dx: 0, dy: 0 };
+  const a = ((it.angle || 0) * Math.PI) / 180;
+  const k = S.f.h / S.f.w; // a length in frame heights, as a fraction of the width
+  const dx = it.len * Math.cos(a) * k;
+  const dy = it.len * Math.sin(a);
+  const w = it.len * k;
+  const h = it.len;
+  return { rect: { x: at.x + dx - w / 2, y: at.y + dy - h / 2, w, h }, dx, dy };
+}
+
+// Follow the object from the current frame. With `prev` (an earlier path), the path
+// before this frame stays and only the rest is followed again.
+async function trackItem(it, prev) {
   if (!isVideo() || S.tracking) return;
   const f = S.f;
+  const at = posNow(it);
+  const { rect, dx, dy } = trackTarget(it, at);
   S.tracking = it.id;
   renderPanel();
   const status = (s) => { const el = $('#trackStatus'); if (el) el.textContent = s; };
@@ -468,14 +492,14 @@ async function trackMosaic(it, rect, prev) {
       ys.set(prev.cy);
       from = i0;
     } else {
-      for (const q of follow(data, i0, rect, -1, ignore)) { xs[q.i] = q.cx; ys[q.i] = q.cy; }
+      for (const q of follow(data, i0, rect, -1, ignore)) { xs[q.i] = q.cx - dx; ys[q.i] = q.cy - dy; }
     }
-    for (const q of follow(data, i0, rect, 1, ignore)) { xs[q.i] = q.cx; ys[q.i] = q.cy; }
+    for (const q of follow(data, i0, rect, 1, ignore)) { xs[q.i] = q.cx - dx; ys[q.i] = q.cy - dy; }
     smooth(xs, from, n - 1);
     smooth(ys, from, n - 1);
     it.track = { t: data.times, cx: xs, cy: ys };
-    it.x = rect.x;
-    it.y = rect.y;
+    it.x = at.x;
+    it.y = at.y;
   } catch (err) {
     console.error(err);
     S.framesP = null;
@@ -616,6 +640,19 @@ function syncAdjust() {
   }
 }
 
+// following an object through the video (mosaics and arrows)
+function trackFields(it) {
+  if (!isVideo()) return '';
+  if (S.tracking === it.id) return `<p class="track-status" id="trackStatus">${esc(t('mosaic.tracking'))}</p>`;
+  if (it.track) {
+    return `<p class="note">${esc(t(`${it.type}.tracked`))}</p>`
+      + `<div class="row"><button type="button" class="btn" data-act="retrack">${esc(t('mosaic.retrack'))}</button></div>`
+      + `<div class="row"><button type="button" class="btn" data-act="untrack">${esc(t('mosaic.untrack'))}</button></div>`;
+  }
+  return `<p class="note">${esc(t(`${it.type}.help`))}</p>`
+    + `<button type="button" class="btn primary" data-act="track"${S.tracking ? ' disabled' : ''}>${esc(t('mosaic.track'))}</button>`;
+}
+
 function itemPanel(it) {
   const title = it.type === 'text' ? t('tool.text') : itemName(it);
   let h = `<div class="side-head"><h2>${esc(title)}</h2>`
@@ -644,20 +681,10 @@ function itemPanel(it) {
     h += selectField('style', t('f.style'), ['line', 'solid', 'block', 'dart'].map((s) => [s, t(`arrow.${s}`)]), it.style)
       + colorField(it) + range('len', t('f.size'), it.len * 100, 5, 100, 1)
       + `<label class="field"><span class="field-label">${esc(t('f.angle'))} <b data-out="angle">${Math.round(it.angle || 0)}°</b></span>`
-      + `<input type="range" data-k="angle" min="0" max="359" step="1" value="${Math.round(it.angle || 0)}"></label>`;
+      + `<input type="range" data-k="angle" min="0" max="359" step="1" value="${Math.round(it.angle || 0)}"></label>`
+      + trackFields(it);
   } else if (it.type === 'mosaic') {
-    h += range('block', t('f.block'), it.block * 100, 1, 8, 0.5);
-    if (isVideo()) {
-      if (S.tracking === it.id) h += `<p class="track-status" id="trackStatus">${esc(t('mosaic.tracking'))}</p>`;
-      else if (it.track) {
-        h += `<p class="note">${esc(t('mosaic.tracked'))}</p>`
-          + `<div class="row"><button type="button" class="btn" data-act="retrack">${esc(t('mosaic.retrack'))}</button></div>`
-          + `<div class="row"><button type="button" class="btn" data-act="untrack">${esc(t('mosaic.untrack'))}</button></div>`;
-      } else {
-        h += `<p class="note">${esc(t('mosaic.help'))}</p>`
-          + `<button type="button" class="btn primary" data-act="track"${S.tracking ? ' disabled' : ''}>${esc(t('mosaic.track'))}</button>`;
-      }
-    }
+    h += range('block', t('f.block'), it.block * 100, 1, 8, 0.5) + trackFields(it);
   } else if (it.type === 'logo') {
     h += '<div class="logo-tile"><canvas id="logoTile" width="544" height="192"></canvas></div>'
       + `<div class="row"><button type="button" class="btn" data-act="logoChange">${esc(t('logo.change'))}</button>`
@@ -672,11 +699,20 @@ function itemPanel(it) {
 function renderLayers() {
   const el = $('#layers');
   el.hidden = !S.f;
+  $('#layerGrip').hidden = !S.f;
   if (!S.f) return;
   const rows = drawOrder(S.items).map((it) => `<button type="button" class="layer${it.id === S.sel ? ' on' : ''}" data-layer="${it.id}">${esc(itemName(it))}</button>`).join('');
   el.innerHTML = `<div class="layers-head"><h3>${esc(t('layers'))}</h3>`
     + `<button type="button" class="btn link danger" data-act="clearAll"${S.items.length ? '' : ' disabled'}>${esc(t('clear.all'))}</button></div>`
     + `<div class="layer-list">${rows}</div>`;
+}
+
+// the object list's height, set by dragging the grip above it and remembered for next time
+const LAYERS_MIN = 72;
+function setLayersH(px) {
+  const el = $('#layers');
+  el.classList.add('sized');
+  el.style.setProperty('--layers-h', `${Math.round(px)}px`);
 }
 
 function renderPanel() {
@@ -731,7 +767,6 @@ function renderViewer() {
   $('#start').hidden = has;
   $('#frame').hidden = !has;
   $('#vbar').classList.toggle('novideo', !(has && isVideo()));
-  $('#viewSeg').style.visibility = has ? '' : 'hidden';
   $$('[data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === S.view));
   $$('[data-lang]').forEach((b) => b.classList.toggle('on', b.dataset.lang === getLang()));
 }
@@ -851,6 +886,22 @@ function wire() {
   $('#openBtn').addEventListener('click', () => $('#fileInput').click());
   $('#empty').addEventListener('click', () => $('#fileInput').click());
   $('#fileInput').addEventListener('change', (e) => { openFile(e.target.files[0]); e.target.value = ''; });
+  // a made-up trail camera clip to try things on
+  $('#sampleBtn').addEventListener('click', async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    b.textContent = t('sample.loading');
+    try {
+      const r = await fetch('sample/trailcam-sample.mp4');
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      await openFile(new File([await r.blob()], 'sample.mp4', { type: 'video/mp4' }));
+    } catch (err) {
+      console.warn(err);
+      toast(t('err.read'));
+    }
+    b.disabled = false;
+    b.textContent = t('sample');
+  });
   const stage = $('#stage');
   let depth = 0;
   const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
@@ -934,6 +985,28 @@ function wire() {
     else setRange(it, 0, null);
   });
 
+  // the grip above the object list
+  const grip = $('#layerGrip');
+  let gripDrag = null;
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    gripDrag = { y: e.clientY, h: $('#layers').getBoundingClientRect().height };
+    grip.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  grip.addEventListener('pointermove', (e) => {
+    if (!gripDrag) return;
+    const max = Math.max(LAYERS_MIN, $('#side').clientHeight - 120);
+    setLayersH(clamp(gripDrag.h + gripDrag.y - e.clientY, LAYERS_MIN, max));
+  });
+  const endGrip = () => {
+    if (!gripDrag) return;
+    gripDrag = null;
+    local.set('markedit-layers-h', String(Math.round($('#layers').getBoundingClientRect().height)));
+  };
+  grip.addEventListener('pointerup', endGrip);
+  grip.addEventListener('pointercancel', endGrip);
+
   // settings panel
   const side = $('#side');
   side.addEventListener('click', (e) => {
@@ -953,15 +1026,13 @@ function wire() {
     }
     const act = b.dataset.act;
     if (act === 'delete') removeItem(it.id);
-    else if (act === 'track') trackMosaic(it, { x: it.x, y: it.y, w: it.w, h: it.h }, null);
-    else if (act === 'retrack') {
-      const p = mosaicPos(it, curT());
-      trackMosaic(it, { x: p.x, y: p.y, w: it.w, h: it.h }, it.track);
-    } else if (act === 'adjust' || act === 'adjustDone') {
+    else if (act === 'track') trackItem(it, null);
+    else if (act === 'retrack') trackItem(it, it.track);
+    else if (act === 'adjust' || act === 'adjustDone') {
       S.adjust = act === 'adjust' ? !S.adjust : false;
       renderPanel();
     } else if (act === 'untrack') {
-      const p = mosaicPos(it, curT());
+      const p = posNow(it);
       Object.assign(it, { x: p.x, y: p.y, track: null });
       renderPanel();
       requestDraw();
@@ -1038,6 +1109,8 @@ async function counter() {
 
 async function init() {
   setLang(detectLang());
+  const lh = Number(local.get('markedit-layers-h'));
+  if (lh > 0) setLayersH(lh);
   wire();
   renderAll();
   counter();

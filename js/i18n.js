@@ -35,7 +35,8 @@ const STR = {
     'panel.nofile': '先開啟一張照片或一段影片。',
     'panel.none': '點預覽上的東西來調整，或用上方按鈕新增。',
     'panel.keys': '選取後：拖曳移動、拉四角調大小、方向鍵微調、Delete 刪除。',
-    'layers': '畫面上的項目',
+    'layers': '物件',
+    'layers.resize': '拖曳調整清單高度',
     'item.box': '方框 {n}',
     'item.time': '時間',
     'item.text': '文字：{s}',
@@ -93,9 +94,13 @@ const STR = {
     'mosaic.untrack': '取消追蹤',
     'mosaic.help': '先把影片停在物體清楚的那一格，用框蓋住它，再按「追蹤這個物體」。',
     'mosaic.fail': '追蹤失敗：{msg}',
+    'arrow.help': '先把影片停在物體清楚的那一格，讓箭頭尖端指著它，再按「追蹤這個物體」。',
+    'arrow.tracked': '已追蹤整段影片。跟丟的地方把箭頭拖回去，會從那裡往後重新追。',
     'logo.change': '更換',
     'logo.forget': '移除',
     'notice': '檔案只會存在您的瀏覽器，請安心使用',
+    'sample': '用範例影片試試',
+    'sample.loading': '載入範例影片…',
   },
   en: {
     'visits': 'Visits',
@@ -130,7 +135,8 @@ const STR = {
     'panel.nofile': 'Open a photo or video first.',
     'panel.none': 'Click something on the preview to adjust it, or add one with the buttons above.',
     'panel.keys': 'When selected: drag to move, drag a corner to resize, arrow keys to nudge, Delete to remove.',
-    'layers': 'On the picture',
+    'layers': 'Objects',
+    'layers.resize': 'Drag to resize the list',
     'item.box': 'Box {n}',
     'item.time': 'Time',
     'item.text': 'Text: {s}',
@@ -188,9 +194,13 @@ const STR = {
     'mosaic.untrack': 'Stop tracking',
     'mosaic.help': 'Pause on a frame where the object is clear, cover it with the box, then press Track this object.',
     'mosaic.fail': "Tracking failed: {msg}",
+    'arrow.help': 'Pause on a frame where the object is clear, point the arrow at it, then press Track this object.',
+    'arrow.tracked': 'Tracked through the video. Where it lost the object, drag the arrow back and it tracks again from there.',
     'logo.change': 'Change',
     'logo.forget': 'Remove',
     'notice': 'Your files stay only in your browser. Nothing is uploaded.',
+    'sample': 'Try a sample video',
+    'sample.loading': 'Loading the sample…',
   },
 };
 
@@ -198,8 +208,7 @@ let lang = 'zh';
 
 export function detectLang() {
   const saved = local.get('markedit-lang');
-  if (saved === 'zh' || saved === 'en') return saved;
-  return /^zh/i.test(navigator.language || '') ? 'zh' : 'en';
+  return saved === 'en' ? 'en' : 'zh';
 }
 
 export function getLang() { return lang; }
