@@ -4,6 +4,7 @@ import { local } from './store.js';
 const STR = {
   zh: {
     'visits': '瀏覽次數',
+    'home': '返回 Field-Box 首頁',
     'lang': '語言',
     'theme': '切換深色模式',
     'tools': '工具',
@@ -98,6 +99,7 @@ const STR = {
   },
   en: {
     'visits': 'Visits',
+    'home': 'Back to Field-Box',
     'lang': 'Language',
     'theme': 'Toggle dark mode',
     'tools': 'Tools',

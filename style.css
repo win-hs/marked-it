@@ -142,6 +142,8 @@ h3 { margin: 0 0 6px; font-size: 12px; font-weight: 700; color: var(--dim); }
 .brand-name { font-size: 19px; font-weight: 700; white-space: nowrap; }
 .top-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
 .visits { font-size: 12px; color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.home-link { font-size: 12px; font-weight: 700; color: var(--dim); text-decoration: none; white-space: nowrap; }
+.home-link:hover { color: var(--text); text-decoration: underline; }
 .lang button { min-height: 32px; padding: 0 12px; }
 .top .btn.icon { min-height: 34px; width: 34px; }
 .ic-moon { display: none; }
