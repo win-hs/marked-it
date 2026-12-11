@@ -115,7 +115,7 @@ h3 { margin: 0 0 6px; font-size: 12px; font-weight: 700; color: var(--dim); }
   cursor: pointer; white-space: nowrap; flex: none;
 }
 .btn:hover { border-color: var(--accent); }
-.btn:focus-visible, .seg button:focus-visible, .layer:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.btn:focus-visible, .seg button:focus-visible, .layer:focus-visible, .layer-del:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .btn:disabled { opacity: .45; cursor: default; border-color: var(--border-strong); }
 .btn.icon { width: 36px; padding: 0; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }
@@ -201,7 +201,6 @@ h3 { margin: 0 0 6px; font-size: 12px; font-weight: 700; color: var(--dim); }
 .frame .view { position: absolute; top: 8px; right: 8px; z-index: 2; }
 .ob { position: absolute; cursor: move; }
 .ob:hover { outline: 1px dashed rgba(255, 255, 255, .75); }
-.ob.t-mosaic, .ob.ph { outline: 1px dashed rgba(255, 255, 255, .6); }
 .ob.sel { outline: 2px solid #4c8df6; }
 /* corner handles sit just outside the item, so even a small logo stays visible and draggable */
 .h {
@@ -276,8 +275,30 @@ input[type="color"] {
 .row .btn { flex: 1; }
 .dt-field { position: relative; }
 .dt-row { display: flex; gap: 8px; }
-.dt-row .txt { flex: 1; min-width: 0; }
-.dt-row .btn { flex: none; }
+.px-row { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--dim); }
+.px-row .txt { width: 96px; flex: none; }
+/* the time: one small box per number inside what looks like one input, separators fixed */
+.dt-segs {
+  flex: 1; min-width: 0; min-height: 38px; padding: 0 4px; display: flex; align-items: center; flex-wrap: wrap;
+  font-size: 14px; font-variant-numeric: tabular-nums;
+  border: 1px solid var(--border-strong); border-radius: 8px; background: var(--panel); color: var(--text);
+}
+.dt-segs:focus-within { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
+.dt-segs.bad { outline: 2px solid var(--danger); outline-offset: -1px; border-color: transparent; }
+.dt-seg {
+  width: 2.3ch; padding: 2px 0; border: 0; border-radius: 4px; text-align: center;
+  font: inherit; font-variant-numeric: tabular-nums; background: transparent; color: inherit;
+}
+.dt-seg.w4 { width: 4.3ch; }
+.dt-seg::placeholder { color: var(--dim); opacity: .8; font-size: 11px; }
+.dt-seg:focus { outline: none; background: var(--accent-bg); }
+.dt-sep { white-space: pre; color: var(--dim); }
+.dt-ampm {
+  margin-left: 3px; padding: 2px 4px; border: 1px solid var(--border-strong); border-radius: 5px;
+  font: inherit; font-size: 12px; font-weight: 700; background: transparent; color: var(--text); cursor: pointer;
+}
+.dt-ampm:hover, .dt-ampm:focus-visible { border-color: var(--accent); color: var(--accent); outline: none; }
+.dt-row .btn { flex: none; padding: 0 10px; }
 .dt-row .btn.on { border-color: var(--accent); color: var(--accent); }
 /* the small window for shifting the time */
 .adjust {
@@ -326,13 +347,22 @@ select.txt { cursor: pointer; }
 .layer-list { min-height: 0; overflow-y: auto; }
 .btn.link { min-height: 28px; padding: 0 8px; border: 0; background: transparent; font-size: 12px; }
 .btn.link:hover:not(:disabled) { background: var(--danger-bg); }
+/* one row per item: its name (click to select) and, on the right, its own delete button */
+.layer-row { display: flex; align-items: center; border-radius: 6px; }
+.layer-row:hover { background: var(--muted); }
+.layer-row.on { background: var(--accent-bg); }
 .layer {
-  display: block; width: 100%; text-align: left; font: inherit; font-size: 13px;
+  flex: 1; min-width: 0; text-align: left; font: inherit; font-size: 13px;
   padding: 6px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text); cursor: pointer;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.layer:hover { background: var(--muted); }
-.layer.on { background: var(--accent-bg); color: var(--accent); font-weight: 700; }
+.layer-row.on .layer { color: var(--accent); font-weight: 700; }
+.layer-del {
+  flex: none; width: 28px; height: 28px; margin-right: 2px; padding: 0; display: grid; place-items: center;
+  border: 0; border-radius: 6px; background: transparent; color: var(--dim); cursor: pointer;
+}
+.layer-del svg { width: 15px; height: 15px; }
+.layer-del:hover { color: var(--danger); background: var(--danger-bg); }
 
 /* while saving, nothing can be changed */
 .app.busy .side, .app.busy .overlay, .app.busy .tool, .app.busy #openBtn { pointer-events: none; }
@@ -374,9 +404,9 @@ select.txt { cursor: pointer; }
   .rbtns .btn { flex: 1; padding: 0 4px; }
   .visits { display: none; }
   .top, .toolbar, .work { padding-left: 10px; padding-right: 10px; }
-  .toolbar { gap: 4px; }
+  .toolbar { gap: 3px; }
   /* icon buttons give a little so the save button always fits */
-  .toolbar .btn:not(.save) { flex: 1 1 0; width: auto; min-width: 26px; max-width: 40px; }
+  .toolbar .btn:not(.save) { flex: 1 1 0; width: auto; min-width: 25px; max-width: 40px; }
   .grow { min-width: 0; }
   /* the label alone (no icon), and it may cut short rather than push the row wider */
   .save { padding: 0 10px; flex: 0 1 auto; min-width: 0; }

@@ -3,7 +3,7 @@
 import { t, setLang, getLang, detectLang } from './i18n.js';
 import { idb, local } from './store.js';
 import { kindOf, probeImage, probeVideo, once } from './media.js';
-import { renderItems, itemRect, drawOrder, mosaicPos, arrowPos, frameAt, isShown, parseDT, fmtDT, FORMATS, FONTS } from './render.js';
+import { renderItems, itemRect, drawOrder, mosaicPos, arrowPos, frameAt, isShown, parseDT, fmtDT, timePat, FORMATS, FONTS } from './render.js';
 import { processImage, processVideo, outName, download } from './export.js';
 import { readFrames, follow, smooth } from './track.js';
 
@@ -26,7 +26,7 @@ const S = {
   view: 'result',
   logo: null,      // { blob, type, name, base: canvas, tint: { key, canvas } }
   framesP: null,   // small grey frames of the open video (for tracking), once read
-  tracking: null,  // id of the mosaic or arrow being tracked
+  tracking: null,  // id of the mosaic, circle or arrow being tracked
   busy: false,     // saving
   adjust: false,   // the small window for shifting the time is open
   shift: null,     // how far the time is shifted: { base (ms), day, hour, min, sec }
@@ -45,7 +45,8 @@ const NEW = {
   text: () => ({ type: 'text', x: 0.04, y: 0.05, size: 0.05, cmode: 'white', custom: '#ffd400', text: t('text.default') }),
   arrow: () => ({ type: 'arrow', x: 0.5, y: 0.45, len: 0.22, angle: 0, style: 'solid', cmode: 'white', custom: '#ffd400' }),
   mosaic: () => ({ type: 'mosaic', x: 0.4, y: 0.3, w: 0.2, h: 0.35, block: 0.02, track: null }),
-  time: () => ({ type: 'time', x: 0.012, y: 0.9106, size: 0.055, cmode: 'white', custom: '#ffd400', fmt: 'slash', value: '' }),
+  circle: () => ({ type: 'circle', x: 0.4, y: 0.32, w: 0.2, h: 0.3, style: 'ring', shape: 'oval', thick: 0.01, cmode: 'white', custom: '#ffd400', opacity: 1, track: null }),
+  time: () => ({ type: 'time', x: 0.012, y: 0.9106, size: 0.055, cmode: 'white', custom: '#ffd400', fmt: 'slash', clock: '24', value: '' }),
 };
 // the starting layout: a black strip over the camera's own stamp, the time in it
 const START = () => [
@@ -241,8 +242,7 @@ function renderOverlay() {
       if (!isShown(it, e.tSec)) continue; // outside its show time: nothing on the picture, selected or not
       const r = itemRect(cx, it, W, H, e);
       if (!r) continue;
-      const ph = it.type === 'time' && !String(it.value).trim();
-      h += `<div class="ob t-${it.type}${sel ? ' sel' : ''}${ph ? ' ph' : ''}" data-id="${it.id}" `
+      h += `<div class="ob t-${it.type}${sel ? ' sel' : ''}" data-id="${it.id}" `
         + `style="left:${p(r.x / W)};top:${p(r.y / H)};width:${p(r.w / W)};height:${p(r.h / H)}">${sel ? HANDLES : ''}</div>`;
     }
   }
@@ -314,10 +314,14 @@ ov.addEventListener('pointermove', (e) => {
       const d1 = Math.hypot((p.x - c0.x) * W, (p.y - c0.y) * H);
       it.len = clamp(drag.len0 * (d1 / Math.max(1, d0)), 0.03, 1.5);
     }
+  } else if (it.type === 'box' && it.snap && it.snap !== 'none') {
+    // a box snapped to an edge only gets taller or shorter: it reaches to where it is dragged
+    if (c) it.h = clamp(it.snap === 'top' ? p.y : 1 - p.y, MIN, 1);
+    snapBox(it);
   } else if (!c) {
     it.x = clamp(r0.x + dx, Math.min(0, 1 - r0.w), Math.max(0, 1 - r0.w));
     it.y = clamp(r0.y + dy, Math.min(0, 1 - r0.h), Math.max(0, 1 - r0.h));
-  } else if (it.type === 'box' || it.type === 'mosaic') {
+  } else if (it.type === 'box' || it.type === 'mosaic' || (it.type === 'circle' && it.shape !== 'round')) {
     const q = { x: clamp(p.x, 0, 1), y: clamp(p.y, 0, 1) };
     let x0 = r0.x; let y0 = r0.y; let x1 = r0.x + r0.w; let y1 = r0.y + r0.h;
     if (c.includes('w')) x0 = Math.min(q.x, x1 - MIN);
@@ -326,12 +330,16 @@ ov.addEventListener('pointermove', (e) => {
     if (c.includes('s')) y1 = Math.max(q.y, y0 + MIN);
     Object.assign(it, { x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
   } else {
-    // text, time and logo keep their shape: the opposite corner stays put
+    // text, time, logo and round circles keep their shape: the opposite corner stays put
     const ax = c.includes('w') ? r0.x + r0.w : r0.x;
     const ay = c.includes('n') ? r0.y + r0.h : r0.y;
     const ratio = Math.max(Math.abs(p.x - ax) / r0.w, Math.abs(p.y - ay) / r0.h);
     let k;
-    if (it.type === 'logo') { it.h = clamp(drag.h0 * ratio, 0.01, 0.8); k = it.h / drag.h0; }
+    if (it.type === 'circle') {
+      k = clamp(ratio, MIN / Math.min(r0.w, r0.h), 1 / Math.max(r0.w, r0.h));
+      it.w = r0.w * k;
+      it.h = r0.h * k;
+    } else if (it.type === 'logo') { it.h = clamp(drag.h0 * ratio, 0.01, 0.8); k = it.h / drag.h0; }
     else { it.size = clamp(drag.size0 * ratio, 0.01, 0.3); k = it.size / drag.size0; }
     it.x = c.includes('w') ? ax - r0.w * k : ax;
     it.y = c.includes('n') ? ay - r0.h * k : ay;
@@ -355,12 +363,36 @@ function endDrag() {
 ov.addEventListener('pointerup', endDrag);
 ov.addEventListener('pointercancel', endDrag);
 
+// the trash button and the Delete key ask first
+function askRemove(id) {
+  const it = S.items.find((x) => x.id === id);
+  if (it && window.confirm(t('remove.confirm', { s: itemName(it) }))) removeItem(id);
+}
+
 function removeItem(id) {
   S.items = S.items.filter((it) => it.id !== id);
   if (S.sel === id) S.sel = null;
   saveTemplate();
   renderPanel();
   requestDraw();
+}
+
+// a box snapped to the top or bottom: the whole width, against that edge
+function snapBox(it) {
+  if (it.snap !== 'top' && it.snap !== 'bottom') return;
+  it.x = 0;
+  it.w = 1;
+  it.y = it.snap === 'top' ? 0 : 1 - it.h;
+}
+
+// a circle made round: as wide as it is tall (the shorter side), about the same centre
+function roundUp(it) {
+  const k = S.f.h / S.f.w;
+  const side = Math.min(it.w, it.h * k); // as a fraction of the width
+  it.x += (it.w - side) / 2;
+  it.y += (it.h - side / k) / 2;
+  it.w = side;
+  it.h = side / k;
 }
 
 function nudge(it, key, d) {
@@ -445,12 +477,12 @@ video.addEventListener('pause', () => { setPlayIcon(false); requestDraw(); });
 video.addEventListener('ended', () => setPlayIcon(false));
 video.addEventListener('seeked', requestDraw);
 
-// ---- tracking (mosaics and arrows) ----
+// ---- tracking (mosaics, circles and arrows) ----
 
-// Where a tracked item is now: a mosaic's top-left, an arrow's centre.
+// Where a tracked item is now: a mosaic's or circle's top-left, an arrow's centre.
 function posNow(it) { return it.type === 'arrow' ? arrowPos(it, curT()) : mosaicPos(it, curT()); }
 
-// What to follow, with the item at `at`: a mosaic follows what's under it. An arrow follows
+// What to follow, with the item at `at`: a mosaic or circle follows what's under it. An arrow follows
 // what's just past its tip (a square as big as the arrow is long) and moves with it, keeping
 // its angle; dx, dy go from the arrow's centre to that square's centre.
 function trackTarget(it, at) {
@@ -514,7 +546,7 @@ async function trackItem(it, prev) {
 // ---------------------------------------------------------------- settings panel
 
 function itemName(it) {
-  if (it.type === 'box' || it.type === 'mosaic' || it.type === 'arrow') {
+  if (it.type === 'box' || it.type === 'mosaic' || it.type === 'arrow' || it.type === 'circle') {
     return t(`item.${it.type}`, { n: S.items.filter((x) => x.type === it.type).indexOf(it) + 1 });
   }
   if (it.type === 'text') return t('item.text', { s: String(it.text).trim() || '…' });
@@ -529,6 +561,11 @@ function colorField(it) {
 }
 
 const fontField = (it) => selectField('font', t('f.font'), Object.keys(FONTS).map((k) => [k, t(`font.${k}`)]), FONTS[it.font] ? it.font : 'sans');
+
+function segField(k, label, options, v) {
+  const seg = options.map(([val, name]) => `<button type="button" data-v="${val}" class="${v === val ? 'on' : ''}">${esc(name)}</button>`).join('');
+  return `<div class="field"><span class="field-label">${esc(label)}</span><div class="seg" data-k="${k}">${seg}</div></div>`;
+}
 
 function selectField(k, label, options, v) {
   const opts = options.map(([val, name]) => `<option value="${esc(val)}"${val === v ? ' selected' : ''}>${esc(name)}</option>`).join('');
@@ -580,6 +617,104 @@ function renderRange() {
   band.style.width = `${Math.max(2, (b - a) * wdt)}px`;
 }
 
+// ---- typing the time: a box per number, the separators fixed by the chosen format ----
+
+const PARTS = { YYYY: ['Y', 4], MM: ['M', 2], DD: ['D', 2], hh: ['h', 2], mm: ['m', 2], ss: ['s', 2] };
+// the largest first digit a two-digit part can start with; a bigger one gets its 0 and moves on
+const FIRST = { M: 1, D: 3, h: 2, m: 5, s: 5 };
+const p2 = (n) => String(n).padStart(2, '0');
+
+function dtSegsHtml(it) {
+  const pat = timePat(it);
+  const twelve = pat.includes('AM/PM');
+  const d = parseDT(it.value);
+  const v = d ? {
+    Y: String(d.getFullYear()), M: p2(d.getMonth() + 1), D: p2(d.getDate()),
+    h: p2(twelve ? d.getHours() % 12 || 12 : d.getHours()), m: p2(d.getMinutes()), s: p2(d.getSeconds()),
+  } : {};
+  return pat.split(/(YYYY|MM|DD|hh|mm|ss|AM\/PM)/).filter(Boolean).map((tok) => {
+    if (tok === 'AM/PM') return `<button type="button" class="dt-ampm" data-act="ampm">${d && d.getHours() >= 12 ? 'PM' : 'AM'}</button>`;
+    if (!PARTS[tok]) return `<span class="dt-sep">${esc(tok)}</span>`;
+    const [k, n] = PARTS[tok];
+    return `<input class="dt-seg w${n}" data-part="${k}" data-n="${n}" inputmode="numeric" placeholder="${tok}" value="${v[k] || ''}" aria-label="${tok}" autocomplete="off" spellcheck="false">`;
+  }).join('');
+}
+
+// show the item's time in the boxes again (after a shift, a new format, or leaving them half typed)
+function fillDtSegs(it) {
+  const box = $('#side .dt-segs');
+  if (box) box.innerHTML = dtSegsHtml(it);
+}
+
+// The time the boxes hold: a whole real date and time becomes the item's time, all empty
+// clears it, anything in between waits (the picture keeps the last whole time).
+function readDtSegs(it) {
+  const box = $('#side .dt-segs');
+  if (!box) return;
+  const get = (k) => { const el = box.querySelector(`[data-part="${k}"]`); return el ? el.value : null; };
+  const [Y, M, D, h, m, s] = ['Y', 'M', 'D', 'h', 'm', 's'].map(get);
+  const filled = [Y, M, D, h, m, s].filter((x) => x !== null);
+  box.classList.remove('bad');
+  if (filled.every((x) => x === '')) { setTimeValue(it, ''); return; }
+  if (Y.length !== 4 || filled.some((x) => x === '')) return;
+  const amp = box.querySelector('.dt-ampm');
+  let hour = Number(h);
+  if (amp) hour = hour >= 1 && hour <= 12 ? (hour % 12) + (amp.textContent === 'PM' ? 12 : 0) : 99;
+  const old = parseDT(it.value);
+  const sec = s !== null ? Number(s) : old ? old.getSeconds() : 0; // a format without seconds keeps them
+  const d = new Date(Number(Y), Number(M) - 1, Number(D), hour, Number(m), sec);
+  const ok = hour <= 23 && Number(m) <= 59 && sec <= 59 && d.getMonth() === Number(M) - 1 && d.getDate() === Number(D);
+  if (!ok) { box.classList.add('bad'); return; }
+  setTimeValue(it, fmtDT(d));
+}
+
+// a number typed into one of the boxes; digits past what it holds carry on into the next ones
+function typeDtSeg(it, el) {
+  const n = Number(el.dataset.n);
+  const k = el.dataset.part;
+  const digits = el.value.replace(/\D/g, '');
+  let v = digits.slice(0, n);
+  let used = v.length;
+  if (n === 2 && digits && Number(digits[0]) > FIRST[k]) { v = `0${digits[0]}`; used = 1; }
+  const amp = el.parentElement.querySelector('.dt-ampm');
+  if (amp && k === 'h' && v.length === 2) {
+    // with AM/PM, an hour typed the 24-hour way (21, 00) is turned into 09 PM, 12 AM
+    const hr = Number(v);
+    if (hr > 12 && hr < 24) { v = p2(hr - 12); amp.textContent = 'PM'; } else if (hr === 0) { v = '12'; amp.textContent = 'AM'; }
+  }
+  if (v !== el.value) el.value = v;
+  const rest = digits.slice(used);
+  const segs = [...el.parentElement.querySelectorAll('.dt-seg')];
+  const next = segs[segs.indexOf(el) + 1];
+  if (rest && next) { next.value = rest; next.focus(); typeDtSeg(it, next); return; }
+  readDtSegs(it);
+  if (v.length === n) stepDtSeg(el, 1);
+}
+
+// move to the next (1) or previous (-1) box
+function stepDtSeg(el, dir) {
+  const list = [...el.parentElement.querySelectorAll('.dt-seg, .dt-ampm')];
+  const next = list[list.indexOf(el) + dir];
+  if (!next) return;
+  next.focus();
+  if (next.select) {
+    if (dir > 0) next.select();
+    else next.setSelectionRange(next.value.length, next.value.length);
+  }
+}
+
+function setTimeValue(it, v) {
+  if (it.value === v) return;
+  it.value = v;
+  S.shift = null; // typed a new time: shifts count from this one
+  syncAdjust();
+  const btn = $('#side [data-act="adjust"]');
+  if (btn) btn.disabled = !parseDT(v);
+  ensureFonts(v).then(requestDraw);
+  saveTemplate();
+  requestDraw();
+}
+
 // ---- shifting the time when the camera's clock was wrong ----
 
 // unit, seconds, the most it can be moved either way
@@ -620,9 +755,8 @@ function setShift(it, unit, n) {
   }
   S.shift[unit] = clamp(Math.round(Number(n) || 0), -u[2], u[2]);
   const total = UNITS.reduce((s, [k, sec]) => s + S.shift[k] * sec, 0);
-  it.value = fmtDT(new Date(S.shift.base + total * 1000), 'slash');
-  const inp = $('#dtInput');
-  if (inp) inp.value = it.value;
+  it.value = fmtDT(new Date(S.shift.base + total * 1000));
+  fillDtSegs(it);
   syncAdjust();
   requestDraw();
 }
@@ -640,7 +774,7 @@ function syncAdjust() {
   }
 }
 
-// following an object through the video (mosaics and arrows)
+// following an object through the video (mosaics, circles and arrows)
 function trackFields(it) {
   if (!isVideo()) return '';
   if (S.tracking === it.id) return `<p class="track-status" id="trackStatus">${esc(t('mosaic.tracking'))}</p>`;
@@ -655,21 +789,26 @@ function trackFields(it) {
 
 function itemPanel(it) {
   const title = it.type === 'text' ? t('tool.text') : itemName(it);
-  let h = `<div class="side-head"><h2>${esc(title)}</h2>`
-    + `<button type="button" class="btn icon danger" data-act="delete" aria-label="${esc(t('delete'))}" title="${esc(t('delete'))}">${ICON_TRASH}</button></div>`;
+  let h = `<div class="side-head"><h2>${esc(title)}</h2></div>`;
   if (it.type === 'box') {
-    h += colorField(it) + range('opacity', t('f.opacity'), it.opacity * 100, 10, 100, 1);
+    const snap = it.snap === 'top' || it.snap === 'bottom' ? it.snap : 'none';
+    h += segField('snap', t('f.snap'), [['none', t('snap.none')], ['top', t('snap.top')], ['bottom', t('snap.bottom')]], snap)
+      + (snap === 'none' ? '' : `<label class="field"><span class="field-label">${esc(t('f.height'))}</span><span class="px-row">`
+        + `<input type="number" class="txt" data-k="hpx" min="1" max="${S.f.h}" step="1" value="${Math.round(it.h * S.f.h)}"> px</span></label>`)
+      + colorField(it) + range('opacity', t('f.opacity'), it.opacity * 100, 10, 100, 1);
   } else if (it.type === 'time') {
+    if (it.fmt === 'ampm') { it.fmt = 'slash'; it.clock = '12'; } // saved before there was a clock menu
     const notes = [];
     if (!S.f.dt) notes.push(t('time.none'));
     if (isVideo()) notes.push(t('time.tick'));
     const canAdjust = !!parseDT(it.value);
-    h += `<div class="field dt-field"><label class="field-label" for="dtInput">${esc(t('f.time'))}</label>`
-      + `<div class="dt-row"><input class="txt" id="dtInput" data-k="value" value="${esc(it.value)}" placeholder="${esc(t('time.ph'))}" spellcheck="false">`
+    h += `<div class="field dt-field"><span class="field-label" id="dtLabel">${esc(t('f.time'))}</span>`
+      + `<div class="dt-row"><div class="dt-segs" role="group" aria-labelledby="dtLabel">${dtSegsHtml(it)}</div>`
       + `<button type="button" class="btn${S.adjust ? ' on' : ''}" data-act="adjust" aria-expanded="${S.adjust}"${canAdjust ? '' : ' disabled'}>${esc(t('time.adjust'))}</button></div>`
       + (S.adjust && canAdjust ? adjustHtml() : '') + '</div>'
       + (notes.length ? `<p class="note${S.f.dt ? '' : ' warn'}">${esc(notes.join(' '))}</p>` : '')
       + selectField('fmt', t('f.fmt'), Object.entries(FORMATS), FORMATS[it.fmt] ? it.fmt : 'slash')
+      + selectField('clock', t('f.clock'), [['24', t('clock.24')], ['12', t('clock.12')]], it.clock === '12' ? '12' : '24')
       + fontField(it) + colorField(it) + range('size', t('f.size'), it.size * 100, 2, 20, 0.5)
       + range('spacing', t('f.spacing'), (it.spacing || 0) * 100, -10, 60, 1);
   } else if (it.type === 'text') {
@@ -685,6 +824,12 @@ function itemPanel(it) {
       + trackFields(it);
   } else if (it.type === 'mosaic') {
     h += range('block', t('f.block'), it.block * 100, 1, 8, 0.5) + trackFields(it);
+  } else if (it.type === 'circle') {
+    h += segField('style', t('f.style'), [['ring', t('circle.ring')], ['solid', t('circle.solid')]], it.style)
+      + segField('shape', t('f.shape'), [['oval', t('circle.oval')], ['round', t('circle.round')]], it.shape)
+      + colorField(it)
+      + (it.style === 'solid' ? range('opacity', t('f.opacity'), it.opacity * 100, 10, 100, 1) : range('thick', t('f.thick'), it.thick * 100, 0.2, 4, 0.1))
+      + trackFields(it);
   } else if (it.type === 'logo') {
     h += '<div class="logo-tile"><canvas id="logoTile" width="544" height="192"></canvas></div>'
       + `<div class="row"><button type="button" class="btn" data-act="logoChange">${esc(t('logo.change'))}</button>`
@@ -701,7 +846,10 @@ function renderLayers() {
   el.hidden = !S.f;
   $('#layerGrip').hidden = !S.f;
   if (!S.f) return;
-  const rows = drawOrder(S.items).map((it) => `<button type="button" class="layer${it.id === S.sel ? ' on' : ''}" data-layer="${it.id}">${esc(itemName(it))}</button>`).join('');
+  const del = esc(t('delete'));
+  const rows = drawOrder(S.items).map((it) => `<div class="layer-row${it.id === S.sel ? ' on' : ''}">`
+    + `<button type="button" class="layer" data-layer="${it.id}">${esc(itemName(it))}</button>`
+    + `<button type="button" class="layer-del" data-del="${it.id}" aria-label="${del}" title="${del}">${ICON_TRASH}</button></div>`).join('');
   el.innerHTML = `<div class="layers-head"><h3>${esc(t('layers'))}</h3>`
     + `<button type="button" class="btn link danger" data-act="clearAll"${S.items.length ? '' : ' disabled'}>${esc(t('clear.all'))}</button></div>`
     + `<div class="layer-list">${rows}</div>`;
@@ -903,6 +1051,10 @@ function wire() {
     b.textContent = t('sample');
   });
   const stage = $('#stage');
+  // a click on the dark area around the picture lets go of the selected item, for a clean look
+  stage.addEventListener('pointerdown', (e) => {
+    if (S.sel && !S.busy && !e.target.closest('#frame, #start, .toast')) select(null);
+  });
   let depth = 0;
   const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
   window.addEventListener('dragenter', (e) => { if (hasFiles(e)) { depth++; stage.classList.add('over'); } });
@@ -1013,22 +1165,27 @@ function wire() {
     const b = e.target.closest('button');
     if (!b) return;
     if (b.dataset.layer) { select(b.dataset.layer); return; }
+    if (b.dataset.del) { askRemove(b.dataset.del); return; }
     if (b.dataset.act === 'clearAll') { clearAll(); return; }
     const it = selItem();
     if (!it) return;
     if (b.dataset.adj) { setShift(it, b.dataset.adj, shiftOf(b.dataset.adj) + Number(b.dataset.d)); return; }
     if (b.dataset.v) {
       it[b.closest('[data-k]').dataset.k] = b.dataset.v;
+      if (it.type === 'circle' && it.shape === 'round') roundUp(it);
+      if (it.type === 'box') snapBox(it);
       saveTemplate();
       renderPanel();
       requestDraw();
       return;
     }
     const act = b.dataset.act;
-    if (act === 'delete') removeItem(it.id);
-    else if (act === 'track') trackItem(it, null);
+    if (act === 'track') trackItem(it, null);
     else if (act === 'retrack') trackItem(it, it.track);
-    else if (act === 'adjust' || act === 'adjustDone') {
+    else if (act === 'ampm') {
+      b.textContent = b.textContent === 'PM' ? 'AM' : 'PM';
+      readDtSegs(it);
+    } else if (act === 'adjust' || act === 'adjustDone') {
       S.adjust = act === 'adjust' ? !S.adjust : false;
       renderPanel();
     } else if (act === 'untrack') {
@@ -1048,8 +1205,14 @@ function wire() {
     const k = el.dataset.k;
     const it = selItem();
     if (it && el.dataset.unit) { if (el.value !== '' && el.value !== '-') setShift(it, el.dataset.unit, el.value); return; }
+    if (it && el.dataset.part) { typeDtSeg(it, el); return; }
     if (!k || !it) return;
-    if (k === 'angle') {
+    if (k === 'hpx') {
+      const v = Number(el.value);
+      if (!(v >= 1)) return;
+      it.h = clamp(v / S.f.h, 1 / S.f.h, 1);
+      snapBox(it);
+    } else if (k === 'angle') {
       it.angle = Number(el.value);
       const out = side.querySelector('[data-out="angle"]');
       if (out) out.textContent = `${el.value}°`;
@@ -1060,14 +1223,9 @@ function wire() {
     } else {
       it[k] = el.value;
     }
-    if (k === 'value') {
-      S.shift = null; // typed a new time: shifts count from this one
-      syncAdjust();
-      const btn = side.querySelector('[data-act="adjust"]');
-      if (btn) btn.disabled = !parseDT(el.value);
-    }
+    if (k === 'fmt' || k === 'clock') fillDtSegs(it);
     if (k === 'font') ensureFonts(allText()).then(requestDraw);
-    if (k === 'text' || k === 'value') {
+    if (k === 'text') {
       ensureFonts(el.value).then(requestDraw);
       renderLayers();
     }
@@ -1081,6 +1239,39 @@ function wire() {
     if (e.target.dataset.unit) e.target.value = shiftOf(e.target.dataset.unit);
   });
 
+  // the time boxes: separators and the arrow keys move between them, Backspace in an empty one
+  // goes back, a whole date and time can be pasted, and leaving them half typed shows the time again
+  side.addEventListener('keydown', (e) => {
+    const el = e.target;
+    if (!el.dataset.part) return;
+    const atStart = el.selectionStart === 0 && el.selectionEnd === 0;
+    if ((e.key === 'Backspace' || e.key === 'ArrowLeft') && atStart) { e.preventDefault(); stepDtSeg(el, -1); }
+    else if (e.key === 'ArrowRight' && el.selectionStart === el.value.length) { e.preventDefault(); stepDtSeg(el, 1); }
+    else if (/^[\s/\-:.年月日]$/.test(e.key)) { e.preventDefault(); if (el.value) stepDtSeg(el, 1); }
+  });
+  side.addEventListener('paste', (e) => {
+    const el = e.target;
+    const it = selItem();
+    if (!it || !el.dataset.part) return;
+    const text = e.clipboardData ? e.clipboardData.getData('text') : '';
+    const nums = text.match(/\d+/g) || [];
+    if (nums.length < 2) return; // one number: into this box as usual
+    e.preventDefault();
+    const d = parseDT(text);
+    if (d) { setTimeValue(it, fmtDT(d)); fillDtSegs(it); return; }
+    // otherwise the numbers in the order the boxes show them
+    $$('#side .dt-seg').forEach((b, i) => { if (nums[i] != null) b.value = nums[i].slice(0, Number(b.dataset.n)); });
+    const amp = $('#side .dt-ampm');
+    if (amp && /[ap]m/i.test(text)) amp.textContent = /pm/i.test(text) ? 'PM' : 'AM';
+    readDtSegs(it);
+  });
+  side.addEventListener('focusout', (e) => {
+    const box = e.target.closest('.dt-segs');
+    const it = selItem();
+    if (!box || !it || box.contains(e.relatedTarget)) return;
+    fillDtSegs(it);
+  });
+
   document.addEventListener('pointerdown', (e) => {
     if (S.adjust && !e.target.closest('.dt-field')) closeAdjust();
   });
@@ -1090,7 +1281,7 @@ function wire() {
     if (e.key === 'Escape' && S.adjust) { closeAdjust(); return; }
     if (S.busy || e.target.closest('input, textarea, select, [contenteditable]')) return;
     const it = selItem();
-    if ((e.key === 'Delete' || e.key === 'Backspace') && it) { e.preventDefault(); removeItem(it.id); }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && it) { e.preventDefault(); askRemove(it.id); }
     else if (e.key === 'Escape' && it) select(null);
     else if (e.key.startsWith('Arrow') && it) { e.preventDefault(); nudge(it, e.key, e.shiftKey ? 0.01 : 0.002); }
     else if (e.key === ' ' && isVideo() && !e.target.closest('button')) { e.preventDefault(); togglePlay(); }

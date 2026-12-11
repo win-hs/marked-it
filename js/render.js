@@ -3,12 +3,14 @@
 // width/height, so the same layout fits any resolution.
 //
 // Item types:
-//   box    { x, y, w, h, cmode, custom, opacity }       solid cover box
-//   time   { x, y, size, cmode, custom, fmt, value, spacing, font }   date/time, ticks in videos
+//   box    { x, y, w, h, cmode, custom, opacity, snap }  solid cover box; snap 'top' | 'bottom' = full width on that edge
+//   time   { x, y, size, cmode, custom, fmt, clock, value, spacing, font }   clock '24' | '12'   date/time, ticks in videos
 //   text   { x, y, size, cmode, custom, text, spacing, font }
 //   arrow  { x, y, len, angle, style, cmode, custom, track }   x, y = centre; len × height
 //   mosaic { x, y, w, h, block, track }
-// track = { t, cx, cy }: the followed centre at each frame of a video (mosaics and arrows).
+//   circle { x, y, w, h, style, shape, thick, cmode, custom, opacity, track }   style 'ring' | 'solid',
+//          shape 'oval' | 'round'; thick = line width × height (rings), opacity (solid ones)
+// track = { t, cx, cy }: the followed centre at each frame of a video (mosaics, circles, arrows).
 //   logo   { x, y, h, cmode, custom, opacity }           cmode may also be 'original'
 // `size` is the font size as a fraction of the frame height; `spacing` is extra room between
 // letters, as a fraction of the font size. In videos, every item shows only from `from`
@@ -46,11 +48,15 @@ export const FORMATS = {
   cjk: 'YYYY年MM月DD日 hh:mm:ss',
   dmy: 'DD/MM/YYYY hh:mm:ss',
   mdy: 'MM/DD/YYYY hh:mm:ss',
-  ampm: 'YYYY/MM/DD hh:mm:ss AM/PM',
 };
 
-export function fmtDT(d, fmt) {
-  const pat = FORMATS[fmt] || FORMATS.slash;
+// the pattern a time item is written in: its format, with AM/PM on the end on a 12-hour clock
+export function timePat(item) {
+  if (item.fmt === 'ampm') return `${FORMATS.slash} AM/PM`; // saved before there was a clock menu
+  return (FORMATS[item.fmt] || FORMATS.slash) + (item.clock === '12' ? ' AM/PM' : '');
+}
+
+export function fmtDT(d, pat = FORMATS.slash) {
   const p = (n) => String(n).padStart(2, '0');
   const h = d.getHours();
   const twelve = pat.includes('AM/PM');
@@ -65,7 +71,7 @@ export function fmtDT(d, fmt) {
 export function timeString(item, tSec = 0) {
   const base = parseDT(item.value);
   if (!base) return String(item.value || '').trim();
-  return fmtDT(new Date(base.getTime() + Math.floor(tSec + 1e-6) * 1000), item.fmt);
+  return fmtDT(new Date(base.getTime() + Math.floor(tSec + 1e-6) * 1000), timePat(item));
 }
 
 // ---- colours ----
@@ -85,11 +91,12 @@ function outlineOf(hex) {
 
 // ---- geometry ----
 
-// Mosaics first, then boxes, then text, then the logo: the order things are drawn in,
-// and (reversed) the order clicks find them in.
-const RANK = { mosaic: 0, box: 1, time: 2, text: 2, arrow: 2, logo: 3 };
+// Mosaics first, then boxes (and solid circles), then text, then the logo: the order things
+// are drawn in, and (reversed) the order clicks find them in.
+const RANK = { mosaic: 0, box: 1, time: 2, text: 2, arrow: 2, circle: 2, logo: 3 };
+const rank = (it) => (it.type === 'circle' && it.style === 'solid' ? 1 : RANK[it.type]);
 export function drawOrder(items) {
-  return items.map((it, i) => [it, i]).sort((a, b) => (RANK[a[0].type] - RANK[b[0].type]) || (a[1] - b[1])).map((p) => p[0]);
+  return items.map((it, i) => [it, i]).sort((a, b) => (rank(a[0]) - rank(b[0])) || (a[1] - b[1])).map((p) => p[0]);
 }
 
 export function isShown(item, tSec = 0) {
@@ -115,7 +122,7 @@ function trackedAt(item, tSec) {
   return { x: tr.cx[i], y: tr.cy[i] };
 }
 
-// Top-left of a mosaic at time tSec (follows its track when it has one).
+// Top-left of a mosaic or circle at time tSec (follows its track when it has one).
 export function mosaicPos(item, tSec = 0) {
   const c = trackedAt(item, tSec);
   return c ? { x: c.x - item.w / 2, y: c.y - item.h / 2 } : { x: item.x, y: item.y };
@@ -148,7 +155,7 @@ function eachLetter(ctx, s, x, y, sp, fn) {
 function texts(item, tSec) {
   if (item.type === 'time') {
     const s = timeString(item, tSec);
-    return { draw: s, measure: (s || fmtDT(new Date(2000, 0, 1), item.fmt)).replace(/\d/g, '0') };
+    return { draw: s, measure: (s || fmtDT(new Date(2000, 0, 1), timePat(item))).replace(/\d/g, '0') };
   }
   return { draw: item.text || '', measure: item.text || '  ' };
 }
@@ -184,7 +191,7 @@ export function itemRect(ctx, item, W, H, env = {}) {
     const hy = ex * s + ey * c;
     return { x: g.cx - hx, y: g.cy - hy, w: hx * 2, h: hy * 2 };
   }
-  if (item.type === 'mosaic') {
+  if (item.type === 'mosaic' || item.type === 'circle') {
     const p = mosaicPos(item, env.tSec || 0);
     return { x: p.x * W, y: p.y * H, w: item.w * W, h: item.h * H };
   }
@@ -293,6 +300,34 @@ function drawArrow(ctx, item, W, H, tSec) {
   ctx.restore();
 }
 
+// A ring (in its colour, with a contrasting edge, all inside its box) or a solid circle.
+function drawCircle(ctx, item, W, H, tSec) {
+  const p = mosaicPos(item, tSec);
+  const rx = (item.w * W) / 2;
+  const ry = (item.h * H) / 2;
+  const cx = p.x * W + rx;
+  const cy = p.y * H + ry;
+  const fill = colorOf(item);
+  ctx.beginPath();
+  if (item.style === 'solid') {
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.globalAlpha = item.opacity ?? 1;
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    return;
+  }
+  const lw = Math.max(1, (item.thick || 0.01) * H);
+  const o = Math.max(1, lw * 0.3);
+  ctx.ellipse(cx, cy, Math.max(1, rx - lw / 2 - o), Math.max(1, ry - lw / 2 - o), 0, 0, Math.PI * 2);
+  ctx.strokeStyle = outlineOf(fill);
+  ctx.lineWidth = lw + o * 2;
+  ctx.stroke();
+  ctx.strokeStyle = fill;
+  ctx.lineWidth = lw;
+  ctx.stroke();
+}
+
 // env: { tSec, logo } — logo is the logo image already in its chosen colour.
 export function renderItems(ctx, W, H, items, env = {}) {
   ctx.save();
@@ -309,6 +344,8 @@ export function renderItems(ctx, W, H, items, env = {}) {
       drawText(ctx, it, W, H, env.tSec || 0);
     } else if (it.type === 'arrow') {
       drawArrow(ctx, it, W, H, env.tSec || 0);
+    } else if (it.type === 'circle') {
+      drawCircle(ctx, it, W, H, env.tSec || 0);
     } else if (it.type === 'logo' && env.logo) {
       const r = itemRect(ctx, it, W, H, env);
       ctx.globalAlpha = it.opacity;
