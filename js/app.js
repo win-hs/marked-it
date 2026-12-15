@@ -1,6 +1,6 @@
 // Marked-it! — one photo or video at a time: cover boxes, the time, text, mosaics that
 // can follow an object, and your own logo. Everything stays in this browser.
-import { t, setLang, getLang, detectLang } from './i18n.js';
+import { t, setLang } from './i18n.js';
 import { idb, local } from './store.js';
 import { kindOf, probeImage, probeVideo, once } from './media.js';
 import { renderItems, itemRect, drawOrder, mosaicPos, arrowPos, frameAt, isShown, parseDT, fmtDT, timePat, FORMATS, FONTS } from './render.js';
@@ -915,8 +915,11 @@ function renderViewer() {
   $('#start').hidden = has;
   $('#frame').hidden = !has;
   $('#vbar').classList.toggle('novideo', !(has && isVideo()));
-  $$('[data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === S.view));
-  $$('[data-lang]').forEach((b) => b.classList.toggle('on', b.dataset.lang === getLang()));
+  $$('[data-view]').forEach((b) => {
+    const on = b.dataset.view === S.view;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
 }
 
 function renderToolbar() {
@@ -1088,15 +1091,9 @@ function wire() {
     requestDraw();
   });
 
-  // header
-  $$('[data-lang]').forEach((b) => b.addEventListener('click', () => { setLang(b.dataset.lang); renderAll(); }));
-  $('#themeBtn').addEventListener('click', () => {
-    const th = document.documentElement.dataset.theme;
-    const dark = th ? th === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
-    const next = dark ? 'light' : 'dark';
-    document.documentElement.dataset.theme = next;
-    local.set('markedit-theme', next);
-  });
+  // header language is the shared Field-Box 中文|EN switch; re-render the
+  // dynamic UI (panel, layers, play/save labels) in the new language
+  document.addEventListener('fb:langchange', (e) => { setLang(e.detail && e.detail.lang); renderAll(); });
 
   // under the preview
   $('#playBtn').addEventListener('click', togglePlay);
@@ -1294,12 +1291,13 @@ async function counter() {
   try {
     const r = await fetch('https://abacus.jasoncameron.dev/hit/markedit-awen-9/live-visits');
     const j = await r.json();
-    $('#visits').textContent = String(Number(j.value)).padStart(8, '0');
+    const n = Number(j.value);
+    $('#visits').textContent = Number.isFinite(n) ? n.toLocaleString('en-US') : '—';
   } catch { $('#visits').textContent = '—'; }
 }
 
 async function init() {
-  setLang(detectLang());
+  setLang((window.FieldBoxUI && window.FieldBoxUI.lang) || local.get('fieldbox-lang'));
   const lh = Number(local.get('markedit-layers-h'));
   if (lh > 0) setLayersH(lh);
   wire();

@@ -1,12 +1,9 @@
-// UI strings (繁中 / English) and helpers to apply them.
-import { local } from './store.js';
+// UI strings (繁中 / English) and helpers to apply them. The language itself
+// is owned by the shared Field-Box UI (fieldbox-lang); app.js bridges its
+// fb:langchange event into setLang() below.
 
 const STR = {
   zh: {
-    'visits': '瀏覽次數',
-    'home': '返回 Field-Box 首頁',
-    'lang': '語言',
-    'theme': '切換深色模式',
     'tools': '工具',
     'tool.open': '開啟檔案',
     'tool.box': '方框',
@@ -121,10 +118,6 @@ const STR = {
     'sample.loading': '載入範例影片…',
   },
   en: {
-    'visits': 'Visits',
-    'home': 'Back to Field-Box',
-    'lang': 'Language',
-    'theme': 'Toggle dark mode',
     'tools': 'Tools',
     'tool.open': 'Open file',
     'tool.box': 'Box',
@@ -242,17 +235,11 @@ const STR = {
 
 let lang = 'zh';
 
-export function detectLang() {
-  const saved = local.get('markedit-lang');
-  return saved === 'en' ? 'en' : 'zh';
-}
-
 export function getLang() { return lang; }
 
 export function setLang(l) {
   lang = l === 'en' ? 'en' : 'zh';
-  local.set('markedit-lang', lang);
-  document.documentElement.lang = lang === 'zh' ? 'zh-Hant' : 'en';
+  document.documentElement.lang = lang === 'zh' ? 'zh-TW' : 'en';
   applyStatic();
 }
 
